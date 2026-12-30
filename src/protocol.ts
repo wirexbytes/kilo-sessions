@@ -82,14 +82,22 @@ export type Place = { workspace: string | null; own: boolean; folderExists: bool
 /** The plugin's settings, by the keys the manifest declares. */
 export type Settings = { databasePaths: string; kiloCommand: string; copyChats: boolean; windowsShell: string }
 
+/** `copied`: an Orca chat holds the session and the settings allow a copy, so the terminal opened a fork. */
+export type Resumed = { workspace: string; copied: boolean }
+
+/** Why a session seems open: a Kilo was started for it, or an answer is being written in it. */
+export type InUse = 'open' | 'working'
+
 declare module 'orca' {
   interface PluginRequests {
     'sessions.query': { input: SessionQuery; output: SessionList }
     'sessions.preview': { input: { profile: string; id: string; before: Cursor | null }; output: Preview }
-    /** `copied`: an Orca chat holds the session and the settings allow a copy, so the terminal opened a fork. */
-    'sessions.resume': { input: { profile: string; id: string }; output: { workspace: string; copied: boolean } }
-    /** Starts a new Kilo chat that is told the end of the session; `chat` is false if Orca opened a terminal. */
-    'sessions.chat': { input: { profile: string; id: string }; output: { workspace: string; chat: boolean } }
+    /** Opens nothing and answers `inUse` when the session seems open already, unless told to go on `anyway`. */
+    'sessions.resume': { input: { profile: string; id: string; anyway: boolean }; output: Resumed | { inUse: InUse } }
+    /** What a new chat about the session would be told. */
+    'sessions.handoff': { input: { profile: string; id: string }; output: { prompt: string; workspace: string } }
+    /** Starts a new Kilo chat with that prompt; `chat` is false if Orca opened a terminal. */
+    'sessions.chat': { input: { profile: string; id: string; prompt: string }; output: { workspace: string; chat: boolean } }
     /** Asks the `kilo` CLI for its database path. Kilo creates the database if it has none. */
     'kilo.locate': { input: Record<string, never>; output: { path: string } }
   }

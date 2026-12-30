@@ -1,7 +1,10 @@
 // The panel's markup, as strings from its state. Everything that comes from a database is escaped
 // here, on its way into the page.
-import { MAX_ROWS, type Place, type Preview, type Scope, type SessionList, type SessionRow, type Settings, type Turn } from '../protocol.ts'
+import { MAX_ROWS, type InUse, type Place, type Preview, type Scope, type SessionList, type SessionRow, type Settings, type Turn } from '../protocol.ts'
 import { parseTerms, termsPattern } from '../search.ts'
+
+/** What the person is asked before a session opens. */
+export type Question = { id: string } & ({ about: InUse } | { about: 'chat'; prompt: string; workspace: string })
 
 export type State = {
   scope: Scope
@@ -16,6 +19,7 @@ export type State = {
   expanded: string | null
   previews: Map<string, Preview | { error: string }>
   resuming: string | null
+  asking: Question | null
   settings: Settings
   /** The settings are shown in place of the sessions. */
   configuring: boolean
@@ -200,8 +204,19 @@ function row(session: SessionRow, state: State, now: number): string {
       </button>
       <button type="button" class="icon-button" data-act="resume" data-id="${escape(session.id)}" aria-label="Resume ${escape(session.title)}" title="Resume in a terminal"${state.resuming ? ' disabled' : ''}>${icon('play')}</button>
     </div>
+    ${state.asking?.id === session.id ? question(state.asking) : ''}
     ${open ? detail(session, state, terms, now) : ''}
   </li>`
+}
+
+function question(asking: Question): string {
+  const [says, go] =
+    asking.about === 'chat'
+      ? [`<p>This starts a new session in <b>${escape(asking.workspace)}</b> and sends it this message:</p><pre class="prompt" tabindex="0">${escape(asking.prompt)}</pre>`, 'Start chat']
+      : [`<p>${asking.about === 'open' ? 'This session is already open in another Kilo.' : 'Kilo is still answering in this session.'} Two at once can mix up the conversation.</p>`, 'Resume anyway']
+  return `<div class="question" role="group" aria-label="Before it opens">${says}
+    <div class="actions"><button type="button" class="primary" data-act="confirm">${go}</button>${button('cancel', 'Cancel')}</div>
+  </div>`
 }
 
 function detail(session: SessionRow, state: State, terms: readonly string[], now: number): string {
@@ -263,7 +278,7 @@ function settingsForm(settings: Settings): string {
     <p class="quiet">What starts Kilo in your terminal. Chats use the Kilo that Orca finds.</p>
     <label class="check"><input data-setting="copyChats" type="checkbox"${settings.copyChats ? ' checked' : ''} /> Resume a copy of sessions that belong to an Orca chat</label>
     <p class="quiet">Orca does not let a terminal resume those. The copy has the full history and is a new Kilo session.</p>
-    <label>Terminal shell, on Windows
+    <label class="windows-only">Shell of your Orca terminals
       <select data-setting="windowsShell">${options([['powershell', 'PowerShell'], ['cmd', 'Command Prompt'], ['posix', 'Git Bash']], settings.windowsShell)}</select></label>
     <p class="quiet">Changes are saved as you make them. The same settings are in Orca under Settings → Plugins → Kilo Sessions.</p>
   </div>`

@@ -9,7 +9,8 @@ import type { Preview, SessionList, SessionQuery } from './protocol.ts'
 import { createWorker } from './worker.ts'
 import { selectorOf, type OrcaCli } from './worker/chat.ts'
 import { makeKiloDatabase, ran, said, type FixtureSession } from './worker/fixture.ts'
-import { openReadOnly } from './worker/store.ts'
+import { startedFor } from './worker/running.ts'
+import { openReadOnly, shorten } from './worker/store.ts'
 
 const QUERY: SessionQuery = { profile: null, scope: 'worktree', agent: null, model: null, subagents: false, search: '', limit: 100 }
 
@@ -61,7 +62,7 @@ const WORKSPACES = () => [
   { id: 'w-remote', kind: 'worktree' as const, name: 'remote', projectId: 'p', path: main, branch: 'main', hostId: 'ssh:box' }
 ]
 
-async function start({ focused = 'w-main' as string | null, settings = {}, env = {}, workspaces = WORKSPACES(), cli = (async () => ({})) as OrcaCli } = {}) {
+async function start({ focused = 'w-main' as string | null, settings = {}, env = {}, workspaces = WORKSPACES(), cli = (async () => ({})) as OrcaCli, processes = '' } = {}) {
   const host = mockHost({
     settings: { databasePaths: '', kiloCommand: 'kilo', windowsShell: 'powershell', ...settings },
     results: {
@@ -71,7 +72,7 @@ async function start({ focused = 'w-main' as string | null, settings = {}, env =
       'terminal.focus': { focused: true }
     }
   })
-  const worker = await mountWorker({ default: createWorker({ env, home }, cli) }, { host })
+  const worker = await mountWorker({ default: createWorker({ env, home }, cli, async () => processes) }, { host })
   const query = async (change: Partial<SessionQuery> = {}) =>
     (await worker.request('sessions.query', { ...QUERY, ...change })) as unknown as SessionList
   const ids = async (change: Partial<SessionQuery> = {}) => (await query(change)).sessions.map((session) => session.id)
@@ -152,7 +153,7 @@ test('pages through a long conversation without gaps or repeats', async () => {
 
 async function resume(id: string, options = {}) {
   const { worker, host } = await start(options)
-  await worker.request('sessions.resume', { profile: (options as { profile?: string }).profile ?? database, id })
+  await worker.request('sessions.resume', { profile: (options as { profile?: string }).profile ?? database, id, anyway: false })
   const { workspaceId, command } = host.callsOf('terminal.create')[0] as { workspaceId: string; command: string }
   assert.equal(host.callsOf('terminal.focus').length, 1)
   assert.deepEqual(worker.refusals, [])
@@ -204,7 +205,7 @@ test('says where it looked when there is no database', async () => {
 test('refuses paths it did not find and ids Kilo did not make', async () => {
   const { worker } = await start()
   await assert.rejects(worker.request('sessions.preview', { profile: '/etc/passwd', id: 'ses_main', before: null }))
-  await assert.rejects(worker.request('sessions.resume', { profile: database, id: 'ses_x; rm -rf ~' }))
+  await assert.rejects(worker.request('sessions.resume', { profile: database, id: 'ses_x; rm -rf ~', anyway: false }))
 })
 
 test('never writes to the database', async () => {
@@ -275,7 +276,9 @@ test('names the database when the terminal may inherit another', async () => {
 test('reads databases of older Kilo releases', async () => {
   const path = join(root, 'old.db')
   makeKiloDatabase(path, {}, [{ id: 'ses_old', title: 'Old', directory: main, updated: 1 }])
-  execFileSync('sqlite3', [path, 'ALTER TABLE session DROP COLUMN agent; ALTER TABLE session DROP COLUMN model; ALTER TABLE session DROP COLUMN time_archived;'])
+  const db = new DatabaseSync(path)
+  db.exec('ALTER TABLE session DROP COLUMN agent; ALTER TABLE session DROP COLUMN model; ALTER TABLE session DROP COLUMN time_archived;')
+  db.close()
   const { ids } = await start({ settings: { databasePaths: `Old = ${path}` } })
   assert.deepEqual(await ids({ profile: path }), ['ses_old'])
 })
@@ -304,7 +307,8 @@ test('continues in a new chat that is told the last messages', async () => {
   const calls: (readonly string[])[] = []
   const cli: OrcaCli = async (args) => (calls.push(args), { outcome: { kind: 'structured' } })
   const { worker, host } = await start({ cli, focused: 'w-feature', env: { KILO_DB: 'elsewhere.db' } })
-  assert.deepEqual(await worker.request('sessions.chat', { profile: database, id: 'ses_main' }), { workspace: 'web-app', chat: true })
+  const { prompt: told } = (await worker.request('sessions.handoff', { profile: database, id: 'ses_main' })) as { prompt: string }
+  assert.deepEqual(await worker.request('sessions.chat', { profile: database, id: 'ses_main', prompt: told }), { workspace: 'web-app', chat: true })
   const args = calls[0]
   assert.equal(args[args.indexOf('--worktree') + 1], 'id:w-main')
   const prompt = args[args.indexOf('--prompt') + 1]
@@ -334,14 +338,14 @@ const refuseUnlessForked = ({ command }: { command: string }) => {
 test('makes no copy of a session that an Orca chat holds unless told to', async () => {
   const { worker, host } = await start({ cli: held('chat') })
   host.respond('terminal.create', refuseUnlessForked)
-  await assert.rejects(worker.request('sessions.resume', { profile: database, id: 'ses_main' }), /belongs to an Orca chat/)
+  await assert.rejects(worker.request('sessions.resume', { profile: database, id: 'ses_main', anyway: false }), /belongs to an Orca chat/)
   assert.equal(host.callsOf('terminal.create').length, 1)
 })
 
 test('opens a copy of a session that an Orca chat holds, when the settings allow it', async () => {
   const { worker, host } = await start({ cli: held('chat'), settings: { copyChats: true } })
   host.respond('terminal.create', refuseUnlessForked)
-  assert.deepEqual(await worker.request('sessions.resume', { profile: database, id: 'ses_main' }), { workspace: 'web-app', copied: true })
+  assert.deepEqual(await worker.request('sessions.resume', { profile: database, id: 'ses_main', anyway: false }), { workspace: 'web-app', copied: true })
   assert.deepEqual(host.callsOf('terminal.create').map((call) => (call as { command: string }).command), ['kilo --session ses_main', 'kilo --session ses_main --fork'])
 })
 
@@ -349,14 +353,14 @@ test('makes no copy when a terminal fails for another reason', async () => {
   for (const cli of [held('terminal'), (async () => Promise.reject(new Error('No such agent'))) as OrcaCli]) {
     const { worker, host } = await start({ cli, settings: { copyChats: true } })
     host.respond('terminal.create', refuseUnlessForked)
-    await assert.rejects(worker.request('sessions.resume', { profile: database, id: 'ses_main' }), /could not complete/)
+    await assert.rejects(worker.request('sessions.resume', { profile: database, id: 'ses_main', anyway: false }), /could not complete/)
     assert.equal(host.callsOf('terminal.create').length, 1)
   }
 })
 
 test('starts no chat about a session in which nothing was said', async () => {
   const { worker } = await start()
-  await assert.rejects(worker.request('sessions.chat', { profile: database, id: 'ses_sub' }), /Nothing has been said/)
+  await assert.rejects(worker.request('sessions.handoff', { profile: database, id: 'ses_sub' }), /Nothing has been said/)
 })
 
 test('names workspaces the way the orca CLI takes them', () => {
@@ -367,5 +371,44 @@ test('names workspaces the way the orca CLI takes them', () => {
 
 test('passes on why a chat could not start', async () => {
   const { worker } = await start({ cli: async () => Promise.reject(new Error('Kilo is not installed')) })
-  await assert.rejects(worker.request('sessions.chat', { profile: database, id: 'ses_main' }), /not installed/)
+  await assert.rejects(worker.request('sessions.chat', { profile: database, id: 'ses_main', prompt: 'Go on' }), /not installed/)
+})
+
+test('keeps the start and the end of a long message, with its code blocks whole', () => {
+  assert.equal(shorten('a'.repeat(4_000)), 'a'.repeat(4_000))
+  const cut = shorten(`First.\n\`\`\`ts\n${'x'.repeat(9_000)}\n\`\`\`\nSo it was the cache.`)
+  assert.match(cut, /^First\./)
+  assert.match(cut, /x\n```\n\n\[… [\d,]+ characters left out …\]\n\n```\nx/)
+  assert.match(cut, /So it was the cache\.$/)
+})
+
+test('sees a Kilo that was started for a session', () => {
+  assert.ok(startedFor('ses_a1', '/bin/zsh\n/opt/kilo/libexec/kilo --session ses_a1\n'))
+  assert.ok(startedFor('ses_a1', '"C:\\npm\\kilo.exe" C:\\app -s "ses_a1"\r\n'))
+  for (const other of ['kilo --session ses_a12', 'kilo --session ses_a1 --fork', 'grep --session ses_a1', 'kilo export ses_a1', '']) {
+    assert.equal(startedFor('ses_a1', other), false, other)
+  }
+})
+
+test('asks before it resumes a session that is open, and goes on when told to', async () => {
+  const { worker, host } = await start({ processes: 'kilo --session ses_main' })
+  assert.deepEqual(await worker.request('sessions.resume', { profile: database, id: 'ses_main', anyway: false }), { inUse: 'open' })
+  assert.equal(host.callsOf('terminal.create').length, 0)
+  assert.deepEqual(await worker.request('sessions.resume', { profile: database, id: 'ses_main', anyway: true }), { workspace: 'web-app', copied: false })
+})
+
+test('asks while an answer is being written, but not about one that broke off long ago', async () => {
+  const { worker } = await start()
+  const write = (time: number, data: unknown): void => {
+    const db = new DatabaseSync(database)
+    db.prepare('INSERT OR REPLACE INTO message VALUES (?, ?, ?, ?, ?)').run('msg_z', 'ses_main', 9_000, time, JSON.stringify(data))
+    db.close()
+  }
+  const resume = () => worker.request('sessions.resume', { profile: database, id: 'ses_main', anyway: false })
+  write(Date.now(), { role: 'assistant', time: { created: 1 } })
+  assert.deepEqual(await resume(), { inUse: 'working' })
+  write(Date.now(), { role: 'assistant', time: { created: 1, completed: 2 } })
+  assert.deepEqual(await resume(), { workspace: 'web-app', copied: false })
+  write(Date.now() - 3_600_000, { role: 'assistant', time: { created: 1 } })
+  assert.deepEqual(await resume(), { workspace: 'web-app', copied: false })
 })

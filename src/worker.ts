@@ -8,6 +8,7 @@ import { matchesAll, parseTerms } from './search.ts'
 import { handoff, heldByChat, runOrca, startChat, type OrcaCli } from './worker/chat.ts'
 import { findProfiles, thisMachine, type Found, type Machine } from './worker/profiles.ts'
 import { exportCommand, resumeCommand, targetOf, type Shell, type Target } from './worker/resume.ts'
+import { isWorking, runningProcesses, startedFor, type Processes } from './worker/running.ts'
 import { inScope, isLocal, type Workspace } from './worker/scope.ts'
 import { readProjects, readSession, readSessions, readTurns, reading, searchTranscripts, type StoredSession } from './worker/store.ts'
 
@@ -16,7 +17,7 @@ const LOCATE_MS = 20_000
 const TURNS = 6
 
 /** The worker for a machine; tests stand in for it. */
-export function createWorker(machine: Machine, cli: OrcaCli = runOrca) {
+export function createWorker(machine: Machine, cli: OrcaCli = runOrca, processes: Processes = runningProcesses) {
   return (orca: OrcaWorkerApi): void => {
     const setting = async (key: string): Promise<string> => {
       const value = await orca.settings.get(key)
@@ -124,10 +125,19 @@ export function createWorker(machine: Machine, cli: OrcaCli = runOrca) {
       }
     })
 
-    orca.panels.handle('sessions.resume', async ({ profile: profileId, id }) => {
-      const { target, command, forking } = await targetFor(await profileOf(profileId), id)
+    orca.panels.handle('sessions.resume', async ({ profile: profileId, id, anyway }) => {
+      const profile = await profileOf(profileId)
+      const { target, command, forking } = await targetFor(profile, id)
       if (!target.workspace) {
         throw new Error('Open a workspace in Orca first, or copy the command.')
+      }
+      if (!anyway) {
+        if (startedFor(id, await processes())) {
+          return { inUse: 'open' as const }
+        }
+        if (await reading(profile.path, (db) => isWorking(db, id, Date.now()))) {
+          return { inUse: 'working' as const }
+        }
       }
       const { id: workspaceId, name } = target.workspace
       const open = (line: string) => orca.host.call('terminal.create', { workspaceId, title: 'Kilo', command: line })
@@ -151,7 +161,7 @@ export function createWorker(machine: Machine, cli: OrcaCli = runOrca) {
       return { workspace: name, copied }
     })
 
-    orca.panels.handle('sessions.chat', async ({ profile: profileId, id }) => {
+    orca.panels.handle('sessions.handoff', async ({ profile: profileId, id }) => {
       const profile = await profileOf(profileId)
       const { target, exporting, title } = await targetFor(profile, id)
       if (!target.workspace) {
@@ -161,7 +171,15 @@ export function createWorker(machine: Machine, cli: OrcaCli = runOrca) {
       if (!turns.some((turn) => turn.text)) {
         throw new Error('Nothing has been said in this session yet.')
       }
-      const { chat } = await startChat(cli, target.workspace, handoff(title, turns, exporting))
+      return { prompt: handoff(title, turns, exporting), workspace: target.workspace.name }
+    })
+
+    orca.panels.handle('sessions.chat', async ({ profile: profileId, id, prompt }) => {
+      const { target } = await targetFor(await profileOf(profileId), id)
+      if (!target.workspace) {
+        throw new Error('Open a workspace in Orca first.')
+      }
+      const { chat } = await startChat(cli, target.workspace, prompt)
       return { workspace: target.workspace.name, chat }
     })
 

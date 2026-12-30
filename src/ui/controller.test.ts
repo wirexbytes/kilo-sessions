@@ -1,6 +1,7 @@
 import { assert, test } from 'orca/testing'
 import type { Preview, SessionList, SessionRow, Turn } from '../protocol.ts'
 import { createController, type Page } from './controller.ts'
+import { sessions } from './view.ts'
 
 const session = (id: string): SessionRow => ({ id, title: id, directory: '/a', agent: null, model: null, provider: null, updatedAt: 0, isSubagent: false, snippet: null, matches: 0 })
 const listOf = (...ids: string[]): SessionList => ({
@@ -135,6 +136,8 @@ test('saves a setting, and says when a new chat became a terminal', async () => 
   await panel.setSetting('kiloCommand', 'kilo2')
   assert.deepEqual(saved, [['kiloCommand', 'kilo2']])
   void panel.chat('ses_a')
+  await next('sessions.handoff').answer({ prompt: 'Continue', workspace: 'a' })
+  void panel.confirm()
   await next('sessions.chat').answer({ workspace: 'a', chat: false })
   assert.match(toasts.at(-1) ?? '', /started in a terminal/)
 })
@@ -155,4 +158,34 @@ test('leaves the settings alone while the list loads behind them', async () => {
   assert.equal(draws(), before)
   panel.showSettings(false)
   assert.equal(draws(), before + 1)
+})
+
+test('shows what a chat will be told, and sends just that once confirmed', async () => {
+  const { panel, next, asked } = await opened('ses_a')
+  void panel.chat('ses_a')
+  await next('sessions.handoff').answer({ prompt: 'Continue <this>', workspace: 'a' })
+  assert.equal(asked.length, 0)
+  assert.match(sessions(panel.state, 0), /Continue &#60;this&#62;/)
+  void panel.confirm()
+  assert.equal(next('sessions.chat').input.prompt, 'Continue <this>')
+})
+
+test('warns about a session in use, then cancels or goes on', async () => {
+  const { panel, next, asked, toasts } = await opened('ses_a')
+  void panel.resume('ses_a')
+  const first = next('sessions.resume')
+  assert.equal(first.input.anyway, false)
+  await first.answer({ inUse: 'open' })
+  assert.match(sessions(panel.state, 0), /already open in another Kilo/)
+  assert.equal(toasts.length, 0)
+  await panel.cancel()
+  await panel.confirm()
+  assert.equal(asked.length, 0)
+  void panel.resume('ses_a')
+  await next('sessions.resume').answer({ inUse: 'working' })
+  void panel.confirm()
+  const again = next('sessions.resume')
+  assert.equal(again.input.anyway, true)
+  await again.answer({ workspace: 'a', copied: false })
+  assert.equal(panel.state.asking, null)
 })

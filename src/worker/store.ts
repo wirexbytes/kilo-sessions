@@ -8,7 +8,9 @@ import { matchesAll, termsPattern } from '../search.ts'
 
 const BUSY_MS = 2_000
 const MAX_TITLE = 300
-const MAX_TEXT = 4_000
+/** What is kept of a longer message: how it begins and, as conclusions come last, more of its end. */
+const TEXT_START = 1_500
+const TEXT_END = 2_500
 /** Enough matches to say "many"; a common word would otherwise parse a whole transcript. */
 const MAX_MATCHES = 100
 const SNIPPET_BEFORE = 60
@@ -241,7 +243,7 @@ export function readTurns(
           newestFirst.push(turn)
         }
         // Read backwards, the first text met is the answer the turn ended on.
-        turn.text ||= text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : text
+        turn.text ||= shorten(text)
         for (const { tool } of tools) {
           turn.tools.set(String(tool), (turn.tools.get(String(tool)) ?? 0) + 1)
         }
@@ -253,6 +255,22 @@ export function readTurns(
     }
   }
   return { turns: finish(newestFirst), earlier: cursor }
+}
+
+/** A long message without its middle. Code blocks cut in two are closed and opened again. */
+export function shorten(text: string): string {
+  const left = text.length - TEXT_START - TEXT_END
+  if (left <= 0) {
+    return text
+  }
+  const inCode = (before: string): boolean => (before.match(/^```/gm) ?? []).length % 2 === 1
+  const start = text.slice(0, TEXT_START)
+  const end = text.slice(-TEXT_END)
+  return [
+    start + (inCode(start) ? '\n```' : ''),
+    `[… ${left.toLocaleString('en-US')} characters left out …]`,
+    (inCode(text.slice(0, -TEXT_END)) ? '```\n' : '') + end
+  ].join('\n\n')
 }
 
 function finish(newestFirst: (Omit<Turn, 'tools'> & { tools: Map<string, number> })[]): Turn[] {

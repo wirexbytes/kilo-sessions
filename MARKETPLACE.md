@@ -59,8 +59,9 @@ Resuming from another profile sets `KILO_DB` for that command only.
 
 - Databases are opened read-only. The plugin cannot change or delete your sessions, and a running Kilo is not locked out.
 - The plugin itself makes no network requests and has no telemetry or account.
+- Before it resumes, the plugin looks through this machine's running programs for a Kilo that has the session open, and asks you first if there is one.
 - Resume runs one command, `kilo --session <id>`, and only when you press it. It adds `--fork`, to open a copy, only for a session that an Orca chat holds and only if you turned that on.
-- Start new chat from this sends the last messages of that session to the model your Kilo uses, and only when you press it.
+- Start new chat from this sends the last messages of that session to the model your Kilo uses. It shows you the message first.
 
 ## Installation
 

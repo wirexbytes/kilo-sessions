@@ -21,7 +21,7 @@ It needs Orca 1.4.326 or later and the `kilo` CLI. Nothing else has to be instal
 - **Filters**: by agent (`code`, `plan`, `debug`, your own) and by model. **Subagents** adds the sessions agents started for their own subtasks.
 - **Preview**: expand a session to read its last messages, with the tools each turn used. **Show earlier messages** goes further back.
 - **Resume**: opens a terminal in the workspace that holds the session and runs `kilo --session <id>`. **Copy command** gives you the same command to run elsewhere.
-- **Start new chat from this**: starts a new Kilo session in Orca's chat view that is told the last messages of the old one.
+- **Start new chat from this**: starts a new Kilo session in Orca's chat view that is told the last messages of the old one. You see the message before it is sent.
 - **Profiles**: switch between several Kilo databases.
 
 ![The sessions of a repository, each with its agent and model](assets/screenshots/sessions.png)
@@ -41,11 +41,13 @@ It needs Orca 1.4.326 or later and the `kilo` CLI. Nothing else has to be instal
 
 The preview says which it will be before you press Resume.
 
+If a Kilo was started for the session and still runs, or is writing an answer in it, Resume asks first: two at once can mix up the conversation. It cannot see an idle Kilo that opened the session from its own menu.
+
 Orca does not let a terminal resume a session that one of its own chats started. For those, Resume says so and does nothing. Turn on **Resume a copy of sessions that belong to an Orca chat** in the settings to have it open a copy with the full history instead (`kilo --session <id> --fork`). The original stays as it was.
 
 ### Terminal or chat
 
-Resume opens a terminal, because that is the only way to reopen the session itself with its full history: Orca cannot yet open an existing Kilo session as a chat. **Start new chat from this** is the next best thing. It starts a new session, sends it the last messages of the old one, and tells it how to read the rest. The old session stays as it was. This first message uses your model, like any other.
+Resume opens a terminal, because that is the only way to reopen the session itself with its full history: Orca cannot yet open an existing Kilo session as a chat. **Start new chat from this** is the next best thing. It starts a new session, sends it the last messages of the old one (up to six, the middle of very long ones left out), and tells it how to read the rest. The old session stays as it was. This first message uses your model, like any other.
 
 ## Profiles
 
@@ -80,6 +82,7 @@ Press the sliders icon beside the search box, or go to Settings → Plugins → 
 ## Privacy
 
 - **Read-only.** Databases are opened in SQLite's read-only mode, for one request at a time. The plugin cannot change or delete a session, and does not lock out a Kilo that is running. Kilo's databases use a write-ahead log, so SQLite itself may create its empty `-wal` and `-shm` files beside a database that nothing has open.
+- **Running programs.** When you press Resume, the plugin looks through the command lines of this machine's processes for a Kilo that has the session open. It keeps none of them.
 - **Local.** The plugin makes no network requests and has no telemetry. What it reads stays in its own panel, unless you press **Start new chat from this**: that sends the last messages to the model of your Kilo, as resuming the session would.
 - **Little is kept.** It stores your last scope, profile and subagents choice, and its settings.
 

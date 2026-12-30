@@ -439,6 +439,30 @@ code {
   border-radius: 4px;
 }
 
+/* What will be sent is shown as it is, whole. */
+.question {
+  margin: 0 10px 10px;
+  padding: 10px;
+  background: var(--hover);
+  border: 1px solid var(--orca-border);
+  border-radius: 6px;
+}
+
+.question p {
+  margin: 0;
+}
+
+.question .actions {
+  margin-top: 10px;
+}
+
+.prompt {
+  max-height: 240px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 pre {
   margin: 6px 0 0;
   padding: 8px;
@@ -587,6 +611,11 @@ pre {
 
 .settings .quiet {
   margin-top: 5px;
+}
+
+/* The other systems' shells all read the command the same way. */
+:root:not(.windows) .settings .windows-only {
+  display: none;
 }
 
 .icon-button[aria-pressed='true'] {

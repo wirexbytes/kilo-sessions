@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "kilo-sessions",
   "name": "Kilo Sessions",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Browse, search, preview and resume your Kilo Code CLI sessions from Orca's sidebar. Full-text search over whole conversations, and one click to pick a session up again in its own worktree. Reads Kilo's database read-only.",
   "license": "MIT",
   "author": {

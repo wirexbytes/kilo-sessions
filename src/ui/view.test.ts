@@ -20,7 +20,7 @@ test('says how long ago', () => {
 
 test('explains how to start when there is no database', () => {
   const list = { profiles: [], profile: null, lookedIn: ['/x/<kilo>.db'], problems: [], workspace: null, sessions: [], total: 0, agents: [], models: [], partial: false }
-  const state: State = { scope: 'worktree', profile: null, agent: null, model: null, subagents: false, search: '', limit: 1, list, error: null, expanded: null, previews: new Map(), resuming: null, settings, configuring: false }
+  const state: State = { scope: 'worktree', profile: null, agent: null, model: null, subagents: false, search: '', limit: 1, list, error: null, expanded: null, previews: new Map(), resuming: null, asking: null, settings, configuring: false }
   const html = sessions(state, 0)
   assert.match(html, /No Kilo database found/)
   assert.match(html, /\/x\/&#60;kilo&#62;\.db/)
@@ -30,7 +30,7 @@ test('stops offering more at the most one answer holds', () => {
   const session = { id: 'ses_a', title: 'a', directory: '/a', agent: null, model: null, provider: null, updatedAt: 0, isSubagent: false, snippet: null, matches: 0 }
   const show = (count: number): string => {
     const list = { profiles: [], profile: '/k', lookedIn: [], problems: [], workspace: null, sessions: Array(count).fill(session), total: 9_999, agents: [], models: [], partial: false }
-    return sessions({ scope: 'all', profile: '/k', agent: null, model: null, subagents: false, search: '', limit: 1, list, error: null, expanded: null, previews: new Map(), resuming: null, settings, configuring: false }, 0)
+    return sessions({ scope: 'all', profile: '/k', agent: null, model: null, subagents: false, search: '', limit: 1, list, error: null, expanded: null, previews: new Map(), resuming: null, asking: null, settings, configuring: false }, 0)
   }
   assert.match(show(100), /data-act="more"/)
   assert.ok(!/data-act="more"/.test(show(MAX_ROWS)))
@@ -39,7 +39,7 @@ test('stops offering more at the most one answer holds', () => {
 test('marks every session as Kilo, and shows the settings escaped', () => {
   const session = { id: 'ses_a', title: 'a', directory: '/a', agent: null, model: null, provider: null, updatedAt: 0, isSubagent: false, snippet: null, matches: 0 }
   const list = { profiles: [], profile: '/k', lookedIn: [], problems: [], workspace: null, sessions: [session], total: 1, agents: [], models: [], partial: false }
-  const state: State = { scope: 'all', profile: '/k', agent: null, model: null, subagents: false, search: '', limit: 1, list, error: null, expanded: null, previews: new Map(), resuming: null, settings: { ...settings, windowsShell: 'cmd', databasePaths: '</textarea><b>' }, configuring: false }
+  const state: State = { scope: 'all', profile: '/k', agent: null, model: null, subagents: false, search: '', limit: 1, list, error: null, expanded: null, previews: new Map(), resuming: null, asking: null, settings: { ...settings, windowsShell: 'cmd', databasePaths: '</textarea><b>' }, configuring: false }
   assert.match(sessions(state, 0), /<span class="source">Kilo</)
   const form = sessions({ ...state, configuring: true }, 0)
   assert.match(form, /value="cmd" selected/)

@@ -2,7 +2,7 @@
 // answers may arrive. main.ts connects it to the page.
 import type { PluginRequestInput, PluginRequestOutput, PluginRequests } from 'orca'
 import type { Scope, Settings } from '../protocol.ts'
-import type { State } from './view.ts'
+import type { Question, State } from './view.ts'
 
 export const PAGE = 100
 const SEARCH_TIMEOUT_MS = 40_000
@@ -43,6 +43,7 @@ export function createController(page: Page) {
     expanded: null,
     previews: new Map(),
     resuming: null,
+    asking: null,
     settings: { databasePaths: '', kiloCommand: 'kilo', copyChats: false, windowsShell: 'powershell' },
     configuring: false
   }
@@ -115,19 +116,27 @@ export function createController(page: Page) {
     }
   }
 
-  async function open(id: string, where: 'terminal' | 'chat'): Promise<void> {
+  /** Without `confirmed`, a chat first shows what it will send, and a session in use is not opened. */
+  async function open(id: string, where: 'terminal' | 'chat', confirmed: Question | null = null): Promise<void> {
     if (!state.profile || state.resuming) {
       return
     }
     state.resuming = id
+    state.asking = null
     page.drawList(state, 'stay')
     try {
-      if (where === 'chat') {
-        const { workspace, chat } = await page.ask('sessions.chat', { profile: state.profile, id }, { timeoutMs: CHAT_TIMEOUT_MS })
+      if (where === 'chat' && confirmed?.about !== 'chat') {
+        state.asking = { id, about: 'chat', ...(await page.ask('sessions.handoff', { profile: state.profile, id })) }
+      } else if (confirmed?.about === 'chat') {
+        const { workspace, chat } = await page.ask('sessions.chat', { profile: state.profile, id, prompt: confirmed.prompt }, { timeoutMs: CHAT_TIMEOUT_MS })
         page.toast(chat ? `Started a new chat in ${workspace}.` : `Orca could not open a chat, so the new session started in a terminal in ${workspace}.`)
       } else {
-        const { workspace, copied } = await page.ask('sessions.resume', { profile: state.profile, id }, { timeoutMs: CHAT_TIMEOUT_MS })
-        page.toast(copied ? `This session belongs to an Orca chat, so a copy with its full history opened in ${workspace}.` : `Resumed in ${workspace}.`)
+        const answer = await page.ask('sessions.resume', { profile: state.profile, id, anyway: confirmed !== null }, { timeoutMs: CHAT_TIMEOUT_MS })
+        if ('inUse' in answer) {
+          state.asking = { id, about: answer.inUse }
+        } else {
+          page.toast(answer.copied ? `This session belongs to an Orca chat, so a copy with its full history opened in ${answer.workspace}.` : `Resumed in ${answer.workspace}.`)
+        }
       }
     } catch (error) {
       page.toast(`Could not ${where === 'chat' ? 'start the chat' : 'resume'}: ${messageOf(error)}`)
@@ -139,6 +148,7 @@ export function createController(page: Page) {
   /** Previews name the workspace they resume in, so they go when the workspace does. */
   function forgetPreviews(): void {
     state.previews = new Map()
+    state.asking = null
   }
 
   /** A changed filter starts again at the newest sessions. */
@@ -219,6 +229,18 @@ export function createController(page: Page) {
 
     resume: (id: string): Promise<void> => open(id, 'terminal'),
     chat: (id: string): Promise<void> => open(id, 'chat'),
+
+    async confirm(): Promise<void> {
+      const { asking } = state
+      if (asking) {
+        await open(asking.id, asking.about === 'chat' ? 'chat' : 'terminal', asking)
+      }
+    },
+
+    async cancel(): Promise<void> {
+      state.asking = null
+      page.drawList(state, 'stay')
+    },
 
     useSettings(settings: Partial<Settings>): void {
       state.settings = { ...state.settings, ...settings }

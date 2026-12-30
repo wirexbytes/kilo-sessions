@@ -98,6 +98,8 @@ const ACTIONS: Record<string, (id: string, value: string) => Promise<void>> = {
   earlier: panel.earlier,
   resume: panel.resume,
   chat: panel.chat,
+  confirm: panel.confirm,
+  cancel: panel.cancel,
   settings: async () => {
     panel.showSettings(!panel.state.configuring)
     document.querySelector('header [data-act="settings"]')?.setAttribute('aria-pressed', String(panel.state.configuring))
@@ -142,6 +144,7 @@ byId('search').addEventListener('input', (event) => {
 // --- start ---
 
 async function start(): Promise<void> {
+  document.documentElement.classList.toggle('windows', navigator.userAgent.includes('Windows'))
   const saved = await orca.storage.get(VIEW_KEY).catch(() => null)
   // Heard from before the first load, so no change of workspace falls between. It fires at once
   // with the current one, and again whenever that one's terminals change.
