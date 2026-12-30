@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kilo Sessions</title>
+    <link rel="stylesheet" href="./panel.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <div class="search-row">
+        <label class="search">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+          <input id="search" type="search" placeholder="Search titles and conversations" aria-label="Search titles and conversations" autocomplete="off" spellcheck="false" />
+        </label>
+        <button class="icon-button" type="button" data-act="refresh" aria-label="Refresh" title="Refresh">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" /><path d="M21 3v5h-5" /></svg>
+        </button>
+        <button class="icon-button" type="button" data-act="settings" aria-label="Settings" title="Settings" aria-pressed="false">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></svg>
+        </button>
+      </div>
+      <div id="filters"></div>
+      <div class="busy" id="busy" hidden></div>
+    </header>
+    <main id="list"></main>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="../src/ui/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,97 @@
+{
+  "manifestVersion": 2,
+  "id": "kilo-sessions",
+  "name": "Kilo Sessions",
+  "version": "1.0.0",
+  "description": "Browse, search, preview and resume your Kilo Code CLI sessions from Orca's sidebar. Full-text search over whole conversations, and one click to pick a session up again in its own worktree. Reads Kilo's database read-only.",
+  "license": "MIT",
+  "author": {
+    "name": "wirexbytes",
+    "url": "https://github.com/wirexbytes"
+  },
+  "repository": "https://github.com/wirexbytes/kilo-sessions",
+  "homepage": "https://github.com/wirexbytes/kilo-sessions",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Kilo Sessions: a Kilo Code conversation open in Orca's sidebar, with a Resume button under its last messages."
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshots/sessions.png",
+      "alt": "The panel beside a terminal, listing the Kilo sessions of a repository under filters for worktree, profile, agent and model.",
+      "caption": "Every session of the repository, whichever worktree it ran in"
+    },
+    {
+      "path": "assets/screenshots/search.png",
+      "alt": "A search for serving size with three matching sessions, each showing the matching sentence with the words highlighted.",
+      "caption": "Search what was said, not just the titles"
+    },
+    {
+      "path": "assets/screenshots/preview.png",
+      "alt": "A session expanded to its last messages, with buttons to resume it, start a new chat from it or copy the command, and the workspace it will open in.",
+      "caption": "Read the last messages, then resume in the right worktree"
+    }
+  ],
+  "engines": {
+    "orca": ">=1.4.326"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "kilo-sessions",
+        "title": "Kilo Sessions",
+        "icon": {
+          "path": "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M10 10.5l2.25 2.25L10 15M13.75 15.5h2.5",
+          "viewBox": "0 0 24 24",
+          "mode": "stroke"
+        },
+        "entry": "panel/index.html"
+      }
+    ],
+    "settings": [
+      {
+        "key": "databasePaths",
+        "title": "More Kilo databases",
+        "description": "Kilo databases to offer as profiles, one per line: the full path of a .db file or of a Kilo data folder, with a name in front if you like. Databases in Kilo's usual folders are found without this.",
+        "type": "string",
+        "default": "",
+        "multiline": true,
+        "placeholder": "Work = ~/work/kilo/kilo.db"
+      },
+      {
+        "key": "kiloCommand",
+        "title": "Kilo command",
+        "description": "What starts Kilo in your terminal. Change it if kilo is not on your PATH or you start it with options.",
+        "type": "string",
+        "default": "kilo"
+      },
+      {
+        "key": "copyChats",
+        "title": "Resume a copy of sessions that belong to an Orca chat",
+        "description": "Orca does not let a terminal resume a session that one of its chats started. Turn this on to have Resume open a copy of it, with its full history, as a new Kilo session.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "windowsShell",
+        "title": "Shell of your Orca terminals (Windows only)",
+        "description": "Resume types its command the way this shell reads it. Ignored on macOS and Linux.",
+        "type": "string",
+        "default": "powershell",
+        "enum": ["powershell", "cmd", "posix"],
+        "enumLabels": ["PowerShell", "Command Prompt", "Git Bash"]
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
+    { "kind": "terminal:send" },
+    { "kind": "settings:own" },
+    { "kind": "storage:own" }
+  ]
+}
