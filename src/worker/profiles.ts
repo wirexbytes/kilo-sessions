@@ -1,5 +1,3 @@
-// Finds Kilo's databases. Each is a profile: Kilo keeps every session of one in a single SQLite
-// file, `kilo.db` in its data folder, and KILO_DB points it at another.
 import { readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
@@ -13,15 +11,14 @@ export const thisMachine = (): Machine => ({ env: process.env, home: homedir() }
 
 export type Found = { profiles: Profile[]; lookedIn: string[]; problems: string[] }
 
-/** Kilo follows the XDG base folders on every platform, Windows included. */
+// Kilo uses the XDG folders on Windows too.
 function shareFolders({ env, home }: Machine): string[] {
   const standard = join(home, '.local', 'share')
   const xdg = env.XDG_DATA_HOME
   return xdg && isAbsolute(xdg) && xdg !== standard ? [xdg, standard] : [standard]
 }
 
-/** The database a plain `kilo` opens. */
-export function standardDatabase({ home }: Machine): string {
+function standardDatabase({ home }: Machine): string {
   return join(home, '.local', 'share', 'kilo', 'kilo.db')
 }
 
@@ -45,13 +42,12 @@ function expandHome(path: string, home: string): string {
   return path === '~' || /^~[\\/]/.test(path) ? join(home, path.slice(1)) : path
 }
 
-/** One setting line: a path, or `Name = path`. */
+// "/path" or "Name = /path"
 function parseLine(line: string): { label: string | null; path: string } {
   const named = /^([^=\\/]+?)\s*=\s*(.+)$/.exec(line)
   return named ? { label: named[1], path: named[2].trim() } : { label: null, path: line }
 }
 
-/** The database a path names: the file itself, or the one inside a Kilo data folder. */
 function databaseAt(path: string): string | null {
   const kind = kindOf(path)
   if (kind !== 'folder') {
@@ -63,7 +59,7 @@ function databaseAt(path: string): string | null {
 export function findProfiles(configured: string, machine: Machine = thisMachine()): Found {
   const found: Found = { profiles: [], lookedIn: [], problems: [] }
   const seen = new Set<string>()
-  // Terminals inherit Orca's variables, so with one of these set a plain `kilo` opens another.
+  // Terminals inherit these, so plain `kilo` would open something else.
   const redirected = Boolean(machine.env.KILO_DB || machine.env.XDG_DATA_HOME)
   const standard = redirected ? [] : spellings(standardDatabase(machine))
 
@@ -81,7 +77,6 @@ export function findProfiles(configured: string, machine: Machine = thisMachine(
     return true
   }
 
-  // Named in settings first, so a name given there wins over the one found on disk.
   for (const line of configured.split(/\r?\n/).map((text) => text.trim()).filter(Boolean)) {
     const { label, path: written } = parseLine(line)
     const path = expandHome(written, machine.home)
@@ -100,7 +95,7 @@ export function findProfiles(configured: string, machine: Machine = thisMachine(
   const shares = shareFolders(machine)
   const chosen = machine.env.KILO_DB
   if (chosen && chosen !== ':memory:') {
-    // Kilo reads a relative KILO_DB from its data folder.
+    // Kilo resolves a relative KILO_DB against its data folder.
     const path = isAbsolute(chosen) ? chosen : join(shares[0], 'kilo', chosen)
     found.lookedIn.push(path)
     if (kindOf(path) === 'file') {
@@ -125,7 +120,6 @@ export function findProfiles(configured: string, machine: Machine = thisMachine(
       }
     }
   }
-  // The one Kilo itself would open comes first.
   const expected = found.lookedIn.map((path) => spellings(path).at(-1))
   const rank = ({ path }: Profile): number => {
     const at = expected.indexOf(spellings(path).at(-1))

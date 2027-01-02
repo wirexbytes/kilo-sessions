@@ -1,4 +1,3 @@
-// A small Kilo database for the tests, with the columns Kilo 7 creates.
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'

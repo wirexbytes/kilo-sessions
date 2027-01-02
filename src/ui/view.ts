@@ -1,10 +1,11 @@
-// The panel's markup, as strings from its state. Everything that comes from a database is escaped
-// here, on its way into the page.
-import { MAX_ROWS, type InUse, type Place, type Preview, type Scope, type SessionList, type SessionRow, type Settings, type Turn } from '../protocol.ts'
+import { MAX_ROWS, type Agent, type InUse, type Place, type Preview, type Scope, type SessionList, type SessionRow, type Settings, type Turn } from '../protocol.ts'
 import { parseTerms, termsPattern } from '../search.ts'
 
-/** What the person is asked before a session opens. */
-export type Question = { id: string } & ({ about: InUse } | { about: 'chat'; prompt: string; workspace: string })
+export type Asking =
+  | { about: InUse }
+  | { about: 'chat'; prompt: string; workspace: string; agents: Agent[]; agent: string }
+  | { about: 'delete'; children: number; chat: boolean; unchecked: boolean }
+export type Question = Asking & { id: string; profile: string }
 
 export type State = {
   scope: Scope
@@ -18,23 +19,28 @@ export type State = {
   error: string | null
   expanded: string | null
   previews: Map<string, Preview | { error: string }>
+  counts: Map<string, { at: number; count: number }>
+  menu: string | null
   resuming: string | null
   asking: Question | null
   settings: Settings
-  /** The settings are shown in place of the sessions. */
   configuring: boolean
 }
 
 const SCOPES: { value: Scope; label: string; hint: string }[] = [
-  { value: 'worktree', label: 'Worktree', hint: 'Sessions in the focused worktree' },
-  { value: 'repo', label: 'Repository', hint: 'Sessions in any worktree of this repository' },
+  { value: 'worktree', label: 'Workspace', hint: 'Sessions in the focused workspace' },
+  { value: 'repo', label: 'Project', hint: 'Sessions in any worktree of this project' },
   { value: 'all', label: 'All', hint: 'Every session in this Kilo database' }
 ]
 
 const ICONS = {
   play: '<path d="M7 5v14l11-7z" />',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h8" />',
-  chevron: '<path d="m9 6 6 6-6 6" />',
+  dots: '<circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" />',
+  send: '<path d="M4 12h15m-6-6 6 6-6 6" />',
+  folder: '<path d="M3 6h6l2 2h10v11H3z" />',
+  hash: '<path d="M9 4 7 20M17 4l-2 16M4 9h16M4 15h16" />',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />',
   tool: '<path d="m5 8 4 4-4 4" /><path d="M12 17h7" />',
   chat: '<path d="M4 5h16v11H9l-5 4z" />'
 }
@@ -46,7 +52,6 @@ export function escape(text: string): string {
   return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
 }
 
-/** Escaped text with every search term marked. */
 export function mark(text: string, terms: readonly string[]): string {
   if (terms.length === 0) {
     return escape(text)
@@ -60,7 +65,6 @@ export function mark(text: string, terms: readonly string[]): string {
   return html + escape(text.slice(end))
 }
 
-/** A message as Kilo's Markdown reads at a glance: code blocks, inline code and bold. */
 export function prose(text: string, terms: readonly string[]): string {
   return text
     .split(/^```[^\n]*\n?/m)
@@ -88,6 +92,8 @@ function inline(text: string, terms: readonly string[]): string {
     .join('')
 }
 
+const plain = (text: string): string => text.replace(/\*\*|`+|^#+ /g, '')
+
 export function ago(at: number, now: number): string {
   const minutes = Math.floor((now - at) / 60_000)
   if (minutes < 1) return 'now'
@@ -98,10 +104,7 @@ export function ago(at: number, now: number): string {
   return new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: sameYear ? undefined : 'numeric' })
 }
 
-/** The last segment: `kilo/anthropic/claude-sonnet-5` reads as `claude-sonnet-5` in a narrow row. */
 const lastSegment = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
-
-// --- filters ---
 
 function select(name: string, label: string, value: string | null, any: string | null, options: { value: string; label: string }[]): string {
   const choices = any === null ? options : [{ value: '', label: any }, ...options]
@@ -119,7 +122,7 @@ export function filters(state: State): string {
   if (!list?.profile || state.configuring) {
     return ''
   }
-  // A filter that is set stays offered, so it can be taken off where nothing has it.
+  // Keep the active filter listed so it can be cleared.
   const withCurrent = (values: string[], current: string | null): { value: string; label: string }[] =>
     (current && !values.includes(current) ? [...values, current] : values).map((value) => ({ value, label: value }))
   const agents = withCurrent(list.agents, state.agent)
@@ -133,14 +136,20 @@ export function filters(state: State): string {
     </div>`
 }
 
-// --- sessions ---
-
 function place(state: State): string {
   const name = state.list?.workspace?.name
   if (state.scope === 'all') {
     return 'in all workspaces'
   }
-  return state.scope === 'repo' ? 'in this repository' : name ? `in ${name}` : 'in this worktree'
+  return state.scope === 'repo' ? 'in this project' : name ? `in ${name}` : 'in this workspace'
+}
+
+export function counted({ list, search }: State): string {
+  if (!list?.profile) {
+    return ''
+  }
+  const noun = parseTerms(search).length > 0 ? (list.total === 1 ? 'match' : 'matches') : list.total === 1 ? 'session' : 'sessions'
+  return `${list.total.toLocaleString()} ${noun}`
 }
 
 export function sessions(state: State, now: number): string {
@@ -161,8 +170,8 @@ export function sessions(state: State, now: number): string {
     ? `<p class="problem">Check “More Kilo databases” in the settings. ${list.problems.map(escape).join('; ')}.</p>`
     : ''
   const searching = parseTerms(state.search).length > 0
-  const noun = searching ? (list.total === 1 ? 'match' : 'matches') : list.total === 1 ? 'session' : 'sessions'
-  const summary = `<div class="summary"><span>${list.total.toLocaleString()} ${noun} ${escape(place(state))}</span>
+  const where = place(state)
+  const summary = `<div class="summary"><span>${escape(where[0].toUpperCase() + where.slice(1))}</span>
     <label title="Sessions that agents started for their own subtasks"><input type="checkbox" data-filter="subagents"${state.subagents ? ' checked' : ''} /> Subagents</label></div>`
   const partial = list.partial ? `<p class="problem">The search stopped early. Older sessions were not searched; narrow it to reach them.</p>` : ''
   if (list.sessions.length === 0) {
@@ -181,42 +190,99 @@ function row(session: SessionRow, state: State, now: number): string {
   const terms = parseTerms(state.search)
   const open = state.expanded === session.id
   const { snippet } = session
-  // The folder says something only when it is not simply the focused worktree.
-  const folder = session.directory === state.list?.workspace?.path ? null : lastSegment(session.directory)
+  const id = escape(session.id)
+  const off = state.resuming ? ' disabled' : ''
+  const elsewhere = state.scope !== 'worktree' || session.directory !== state.list?.workspace?.path
+  const count = state.counts.get(session.id)?.count
   const meta = [
-    '<span class="source">Kilo</span>',
-    `<time datetime="${new Date(session.updatedAt).toISOString()}">${ago(session.updatedAt, now)}</time>`,
-    session.agent && `<span title="Agent">${escape(session.agent)}</span>`,
-    session.model && `<span title="${escape(session.model)}">${escape(lastSegment(session.model))}</span>`,
-    folder && `<span class="folder" title="${escape(session.directory)}">${escape(folder)}</span>`
+    session.working && '<span class="working">Working</span>',
+    elsewhere && `<span class="folder" title="${escape(session.directory)}">${escape(lastSegment(session.directory))}</span>`,
+    count !== undefined && `<span>${count === 1 ? '1 message' : `${count.toLocaleString()} messages`}</span>`,
+    `<time datetime="${new Date(session.updatedAt).toISOString()}">${ago(session.updatedAt, now)}</time>`
   ].filter(Boolean)
   const from = snippet && (snippet.from === 'user' ? 'You' : snippet.from === 'tool' ? escape(snippet.tool ?? 'Tool') : 'Kilo')
-  const count = session.matches > 1 ? `<span class="count">${session.matches >= 100 ? '100+' : session.matches} matches</span>` : ''
+  const matches = session.matches > 1 ? `<span class="count">${session.matches >= 100 ? '100+' : session.matches} matches</span>` : ''
+  const says = snippet
+    ? `<span class="snippet"><b>${from}:</b> ${mark(snippet.text, terms)}${matches}</span>`
+    : session.last && !open
+      ? `<span class="last">${escape(plain(session.last))}</span>`
+      : ''
   return `<li class="session${open ? ' open' : ''}">
-    <div class="row">
-      <button type="button" class="summary-button" data-act="toggle" data-id="${escape(session.id)}" aria-expanded="${open}">
-        ${icon('chevron')}
-        <span class="text">
-          <span class="title">${mark(session.title, terms)}</span>
-          <span class="meta">${meta.join('')}</span>
-          ${snippet ? `<span class="snippet"><b>${from}:</b> ${mark(snippet.text, terms)}${count}</span>` : ''}
-        </span>
+    <div class="row" data-id="${id}">
+      <button type="button" class="summary-button" data-act="toggle" data-id="${id}" aria-expanded="${open}">
+        <span class="title">${mark(session.title, terms)}</span>
+        ${says}
+        <span class="meta"><img class="kilo" src="./kilo.png" alt="Kilo" />${meta.join('')}</span>
       </button>
-      <button type="button" class="icon-button" data-act="resume" data-id="${escape(session.id)}" aria-label="Resume ${escape(session.title)}" title="Resume in a terminal"${state.resuming ? ' disabled' : ''}>${icon('play')}</button>
+      <button type="button" class="icon-button" data-act="resume" data-id="${id}" aria-label="Resume ${escape(session.title)} in a terminal" title="Resume in terminal"${off}>${icon('play')}</button>
+      <button type="button" class="icon-button" data-act="menu" data-id="${id}" aria-label="More for ${escape(session.title)}" title="More" aria-haspopup="menu" aria-expanded="${state.menu === session.id}"${off}>${icon('dots')}</button>
     </div>
+    ${state.menu === session.id ? menu(id) : ''}
     ${state.asking?.id === session.id ? question(state.asking) : ''}
     ${open ? detail(session, state, terms, now) : ''}
   </li>`
 }
 
-function question(asking: Question): string {
-  const [says, go] =
-    asking.about === 'chat'
-      ? [`<p>This starts a new session in <b>${escape(asking.workspace)}</b> and sends it this message:</p><pre class="prompt" tabindex="0">${escape(asking.prompt)}</pre>`, 'Start chat']
-      : [`<p>${asking.about === 'open' ? 'This session is already open in another Kilo.' : 'Kilo is still answering in this session.'} Two at once can mix up the conversation.</p>`, 'Resume anyway']
-  return `<div class="question" role="group" aria-label="Before it opens">${says}
-    <div class="actions"><button type="button" class="primary" data-act="confirm">${go}</button>${button('cancel', 'Cancel')}</div>
+function menu(id: string): string {
+  const item = (act: string, name: keyof typeof ICONS, label: string, kind = ''): string =>
+    `<button type="button" class="item${kind}" role="menuitem" tabindex="-1" data-act="${act}" data-id="${id}">${icon(name)}${label}</button>`
+  return `<div class="menu" role="menu" aria-label="Session">
+    ${item('resume', 'play', 'Resume in terminal')}
+    ${item('chat', 'chat', 'Start new chat from this')}
+    ${item('handoff', 'send', 'Hand off to another agent…')}
+    <hr />
+    ${item('show', 'folder', 'Open workspace')}
+    ${item('copy', 'copy', 'Copy resume command')}
+    ${item('copy-id', 'hash', 'Copy session ID')}
+    <hr />
+    ${item('delete', 'trash', 'Delete session…', ' danger')}
   </div>`
+}
+
+function question(asking: Question): string {
+  const [says, go, kind] = asks(asking)
+  return `<div class="question" role="group" aria-label="Before it goes on">${says}
+    <div class="actions"><button type="button" class="${kind}" data-act="confirm">${go}</button>${button('cancel', 'Cancel')}</div>
+  </div>`
+}
+
+const IN_USE: Record<InUse, string> = {
+  open: 'This session is already open in another Kilo.',
+  working: 'Kilo is still answering in this session.',
+  unknown: 'Could not check whether this session is open in another Kilo.'
+}
+
+function asks(asking: Question): [says: string, go: string, kind: 'primary' | 'destructive'] {
+  if (asking.about === 'chat') {
+    const kilo = asking.agent === 'kilo'
+    const options = asking.agents.map(({ id, name }) => `<option value="${escape(id)}"${id === asking.agent ? ' selected' : ''}>${escape(name)}</option>`).join('')
+    const agent = kilo ? '' : `<label class="pick">Agent <select data-pick="agent">${options}</select></label>`
+    return [
+      `${agent}<p>This starts a new session in <b>${escape(asking.workspace)}</b> and sends it this message:</p><pre class="prompt" data-key="prompt" tabindex="0">${escape(asking.prompt)}</pre>`,
+      kilo ? 'Start chat' : 'Hand off',
+      'primary'
+    ]
+  }
+  if (asking.about === 'delete') {
+    const { children, chat, unchecked } = asking
+    const warnings = [
+      children === 1 && 'Its subagent session goes with it.',
+      children > 1 && `Its ${children} subagent sessions go with it.`,
+      chat && 'An Orca chat belongs to it and may stop working.'
+    ]
+    const caveat = unchecked ? 'Could not check whether it is.' : 'An idle one cannot always be detected.'
+    return [
+      `<p><b>Delete this session?</b> ${['Kilo removes it for good, with all its messages.', ...warnings].filter(Boolean).join(' ')}</p>
+      <p class="quiet">If it is open in Kilo, close it there first. ${caveat}</p>`,
+      'Delete',
+      'destructive'
+    ]
+  }
+  return [
+    `<p>${IN_USE[asking.about]} Two at once can mix up the conversation.</p>`,
+    'Resume anyway',
+    'primary'
+  ]
 }
 
 function detail(session: SessionRow, state: State, terms: readonly string[], now: number): string {
@@ -227,18 +293,33 @@ function detail(session: SessionRow, state: State, terms: readonly string[], now
   if ('error' in preview) {
     return `<div class="detail"><p class="problem">${escape(preview.error)}</p></div>`
   }
-  const earlier = preview.earlier ? `<button type="button" class="link" data-act="earlier" data-id="${escape(session.id)}">Show earlier messages</button>` : ''
-  const off = state.resuming || !preview.place.workspace ? ' disabled' : ''
-  const turns = preview.turns.map((turn) => turnOf(turn, terms, now)).join('') || `<p class="quiet">No messages yet.</p>`
+  const id = escape(session.id)
+  const { first, place } = preview
+  const earlier = preview.earlier ? `<button type="button" class="link" data-act="earlier" data-id="${id}">Show earlier messages</button>` : ''
+  const off = state.resuming || !place.workspace ? ' disabled' : ''
+  const rest = preview.turns.filter((turn) => turn.id !== first?.id)
+  const turns = rest.map((turn) => turnOf(turn, terms, now)).join('')
+  const made = [session.agent, session.model && lastSegment(session.model)].filter((part) => part !== null).map(escape).join(' · ')
   return `<div class="detail">
-    <div class="turns" tabindex="0" role="region" aria-label="Recent messages">${earlier}${turns}</div>
     <div class="actions">
-      <button type="button" class="primary" data-act="resume" data-id="${escape(session.id)}"${off}>${icon('play')}${state.resuming === session.id ? 'Opening…' : 'Resume'}</button>
-      <button type="button" class="secondary" data-act="chat" data-id="${escape(session.id)}" title="A new session that is told the last messages of this one"${off}>${icon('chat')}Start new chat from this</button>
-      <button type="button" class="secondary" data-act="copy" data-id="${escape(session.id)}" title="${escape(preview.command)}">${icon('copy')}Copy command</button>
+      <button type="button" class="primary" data-act="resume" data-id="${id}"${off}>${icon('play')}${state.resuming === session.id ? 'One moment…' : 'Resume in terminal'}</button>
+      <button type="button" class="secondary" data-act="chat" data-id="${id}" title="A new session that is told the last messages of this one"${off}>${icon('chat')}New chat</button>
     </div>
-    <p class="quiet">${placeNote(preview.place)}</p>
+    <p class="quiet">${placeNote(place)}</p>
+    ${made && `<p class="quiet" title="Agent and model">${made}</p>`}
+    ${first ? firstPrompt(first, id, terms) : ''}
+    ${turns || earlier ? `<div class="turns" data-key="turns:${id}" tabindex="0" role="region" aria-label="Latest messages">${earlier}${turns}</div>` : ''}
+    ${first || turns ? '' : '<p class="quiet">No messages yet.</p>'}
   </div>`
+}
+
+function firstPrompt({ text }: Turn, id: string, terms: readonly string[]): string {
+  return `<section class="first">
+    <h3>First prompt
+      <button type="button" class="icon-button" data-act="copy-first" data-id="${id}" aria-label="Copy the first prompt" title="Copy">${icon('copy')}</button>
+    </h3>
+    <div class="first-text" data-key="first:${id}" tabindex="0">${prose(text, terms)}</div>
+  </section>`
 }
 
 function placeNote({ workspace, own, folderExists }: Place): string {
@@ -263,8 +344,6 @@ function turnOf(turn: Turn, terms: readonly string[], now: number): string {
   </article>`
 }
 
-// --- settings ---
-
 function settingsForm(settings: Settings): string {
   const options = (values: [string, string][], current: string): string =>
     values.map(([value, label]) => `<option value="${value}"${value === current ? ' selected' : ''}>${label}</option>`).join('')
@@ -284,22 +363,21 @@ function settingsForm(settings: Settings): string {
   </div>`
 }
 
-// --- empty states ---
-
 const button = (act: string, label: string, value = ''): string =>
   `<button type="button" class="secondary" data-act="${act}"${value && ` data-value="${value}"`}>${label}</button>`
 
-/** `html` is markup: escape what goes into it. */
 function empty(title: string, html: string, actions = ''): string {
   return `<div class="empty"><h2>${title}</h2><p>${html}</p>${actions && `<div class="actions">${actions}</div>`}</div>`
 }
 
 function nothing(state: State, searching: boolean): string {
-  const wider = `${state.scope === 'worktree' && state.list?.workspace ? button('scope', 'Look in the repository', 'repo') : ''}${
+  const wider = `${state.scope === 'worktree' && state.list?.workspace ? button('scope', 'Look in the project', 'repo') : ''}${
     state.scope === 'all' ? '' : button('scope', 'Look everywhere', 'all')
   }`
   if (state.scope !== 'all' && !state.list?.workspace) {
-    return empty('No workspace focused', 'Open a workspace on this machine to see its sessions.', wider)
+    return state.list?.remote
+      ? empty('This workspace is on another computer', 'Kilo Sessions only shows sessions on this computer.', wider)
+      : empty('No workspace focused', 'Open a workspace to see its sessions.', wider)
   }
   if (searching) {
     return empty('Nothing found', `No title or conversation ${escape(place(state))} has “${escape(state.search.trim())}”.`, wider)

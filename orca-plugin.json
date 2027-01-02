@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "kilo-sessions",
   "name": "Kilo Sessions",
-  "version": "1.1.0",
-  "description": "Browse, search, preview and resume your Kilo Code CLI sessions from Orca's sidebar. Full-text search over whole conversations, and one click to pick a session up again in its own worktree. Reads Kilo's database read-only.",
+  "version": "1.2.0",
+  "description": "Browse, search, preview and resume your Kilo Code CLI sessions from Orca's sidebar. Full-text search over whole conversations, and one click to pick a session up again in its own worktree. Hand one off to another agent, or delete it. Reads Kilo's database read-only.",
   "license": "MIT",
   "author": {
     "name": "wirexbytes",
@@ -14,23 +14,28 @@
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/cover.png",
-    "alt": "Kilo Sessions: a Kilo Code conversation open in Orca's sidebar, with a Resume button under its last messages."
+    "alt": "Kilo Sessions: a Kilo Code conversation open in Orca's sidebar, with buttons to resume it above its first prompt and last messages."
   },
   "screenshots": [
     {
       "path": "assets/screenshots/sessions.png",
-      "alt": "The panel beside a terminal, listing the Kilo sessions of a repository under filters for worktree, profile, agent and model.",
-      "caption": "Every session of the repository, whichever worktree it ran in"
+      "alt": "The panel beside a terminal, listing the Kilo sessions of a project with the last message of each. One is marked as working.",
+      "caption": "Every session of the project, whichever worktree it ran in"
     },
     {
       "path": "assets/screenshots/search.png",
-      "alt": "A search for serving size with three matching sessions, each showing the matching sentence with the words highlighted.",
+      "alt": "A search for serving size with two matching sessions, each showing the matching sentence with the words highlighted.",
       "caption": "Search what was said, not just the titles"
     },
     {
       "path": "assets/screenshots/preview.png",
-      "alt": "A session expanded to its last messages, with buttons to resume it, start a new chat from it or copy the command, and the workspace it will open in.",
+      "alt": "A session expanded to its first prompt and last messages, with buttons to resume it or start a new chat, and the workspace it will open in.",
       "caption": "Read the last messages, then resume in the right worktree"
+    },
+    {
+      "path": "assets/screenshots/menu.png",
+      "alt": "The menu of a session, with resume, new chat, hand off to another agent, open workspace, copy command, copy ID and delete.",
+      "caption": "Hand a session to another agent, copy its command or delete it"
     }
   ],
   "engines": {

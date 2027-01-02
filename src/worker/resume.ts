@@ -1,4 +1,3 @@
-// Where a session resumes and the command line that does it.
 import type { Workspace } from './scope.ts'
 import { isLocal } from './scope.ts'
 import { isWithin, spellings } from './paths.ts'
@@ -7,20 +6,16 @@ export type Shell = 'posix' | 'powershell' | 'cmd'
 
 export type Target = {
   workspace: Workspace | null
-  /** The workspace holds the session's folder; otherwise it is only the focused one. */
   own: boolean
-  /** The folder to hand to kilo when the terminal does not open in it. */
   folder: string | null
 }
 
-/** The workspace deepest around the session's folder, else the focused one. */
 export function targetOf(
   directory: string,
   workspaces: readonly Workspace[],
   current: Workspace | null,
   folderExists: boolean
 ): Target {
-  // Compared with symlinks resolved, so that depths compare too.
   const folder = spellings(directory).at(-1) ?? directory
   const depth = (workspace: Workspace): number => {
     const root = spellings(workspace.path).at(-1) ?? workspace.path
@@ -34,7 +29,7 @@ export function targetOf(
   return { workspace, own: closest !== undefined, folder: folderExists && !opensThere ? directory : null }
 }
 
-/** Session ids go into a command line: anything but Kilo's own form is refused. */
+// Ids end up in a shell command.
 export function assertSessionId(id: string): void {
   if (!/^ses_[A-Za-z0-9]+$/.test(id)) {
     throw new Error('That is not a Kilo session id.')
@@ -46,9 +41,10 @@ export function quote(value: string, shell: Shell): string {
     throw new Error(`This path cannot be used in a command line: ${JSON.stringify(value)}`)
   }
   if (shell === 'cmd') {
-    return `"${value}"`
+    // A trailing backslash would escape the closing quote.
+    return `"${value.replace(/\\+$/, '$&$&')}"`
   }
-  // PowerShell also reads typographic quotes as quotes.
+  // PowerShell treats typographic quotes as quotes.
   return shell === 'powershell' ? `'${value.replace(/['‘’‚‛]/g, '$&$&')}'` : `'${value.replace(/'/g, `'\\''`)}'`
 }
 
@@ -60,7 +56,6 @@ export function resumeCommand(
   return withDatabase(`${kilo}${folder ? ` ${quote(folder, shell)}` : ''} --session ${id}${fork ? ' --fork' : ''}`, database, shell)
 }
 
-/** Prints a whole session as JSON. */
 export function exportCommand(id: string, { kilo, shell, database }: { kilo: string; shell: Shell; database: string | null }): string {
   assertSessionId(id)
   return withDatabase(`${kilo} export ${id}`, database, shell)

@@ -11,6 +11,8 @@ test('writes the command each shell reads', () => {
 test('keeps paths from ending their quotes', () => {
   assert.equal(quote(`it's $(x)`, 'posix'), `'it'\\''s $(x)'`)
   assert.equal(quote(`it's`, 'powershell'), `'it''s'`)
+  assert.equal(quote('C:\\', 'cmd'), '"C:\\\\"')
+  assert.equal(quote('C:\\app', 'cmd'), '"C:\\app"')
   assert.throws(() => quote('a"&calc', 'cmd'))
   assert.throws(() => quote('a\nb', 'posix'))
 })

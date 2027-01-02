@@ -1,6 +1,3 @@
-// Every query against a Kilo database. Connections are opened read-only, used for one request and
-// closed, so a Kilo that is writing to the database is never locked out or kept from
-// checkpointing its log.
 import { DatabaseSync } from 'node:sqlite'
 import { setImmediate as nextTick } from 'node:timers/promises'
 import type { Cursor, Snippet, Turn } from '../protocol.ts'
@@ -8,16 +5,18 @@ import { matchesAll, termsPattern } from '../search.ts'
 
 const BUSY_MS = 2_000
 const MAX_TITLE = 300
-/** What is kept of a longer message: how it begins and, as conclusions come last, more of its end. */
 const TEXT_START = 1_500
 const TEXT_END = 2_500
-/** Enough matches to say "many"; a common word would otherwise parse a whole transcript. */
 const MAX_MATCHES = 100
 const SNIPPET_BEFORE = 60
 const SNIPPET_LENGTH = 200
-/** An agent's turn is many messages, one per step. */
+const LAST_LENGTH = 200
+const LAST_WITHIN = 30
+const FIRST_WITHIN = 10
 const MESSAGES_PER_READ = 60
 const MAX_MESSAGES = 600
+
+const VISIBLE = `coalesce(json_extract(part.data, '$.synthetic'), 0) = 0 AND coalesce(json_extract(part.data, '$.ignored'), 0) = 0`
 
 export type StoredSession = {
   id: string
@@ -30,6 +29,9 @@ export type StoredSession = {
   provider: string | null
   updatedAt: number
 }
+
+// Guards against timestamps a Date cannot hold.
+export const safeTime = (column: string): string => `CASE WHEN ${column} BETWEEN 0 AND 8640000000000000 THEN ${column} ELSE 0 END`
 
 export function openReadOnly(path: string): DatabaseSync {
   const db = new DatabaseSync(path, { readOnly: true, timeout: BUSY_MS })
@@ -61,17 +63,16 @@ export function isKiloDatabase(path: string): boolean {
   }
 }
 
-/** Sessions Kilo itself would list, newest first. Archived ones are left out, as Kilo does. */
 export function readSessions(db: DatabaseSync): StoredSession[] {
-  // Older Kilo releases lack some columns.
+  // Older Kilo versions lack some columns.
   const columns = new Set(db.prepare('PRAGMA table_info(session)').all().map((column) => column.name))
   const optional = (name: string): string => (columns.has(name) ? name : `NULL AS ${name}`)
   const rows = db
     .prepare(
-      `SELECT id, project_id, directory, substr(title, 1, ${MAX_TITLE}) AS title, time_updated,
+      `SELECT id, project_id, directory, substr(title, 1, ${MAX_TITLE}) AS title, ${safeTime('time_updated')} AS updated,
          ${['parent_id', 'agent', 'model'].map(optional).join(', ')}
        FROM session ${columns.has('time_archived') ? 'WHERE time_archived IS NULL' : ''}
-       ORDER BY time_updated DESC, id DESC`
+       ORDER BY updated DESC, id DESC`
     )
     .all()
   return rows.map((row) => {
@@ -85,7 +86,7 @@ export function readSessions(db: DatabaseSync): StoredSession[] {
       agent: textOr(row.agent, null),
       model: textOr(model.id, null),
       provider: textOr(model.providerID, null),
-      updatedAt: Number(row.time_updated)
+      updatedAt: Number(row.updated)
     }
   })
 }
@@ -93,6 +94,20 @@ export function readSessions(db: DatabaseSync): StoredSession[] {
 export function readSession(db: DatabaseSync, id: string): { directory: string; title: string } | null {
   const row = db.prepare('SELECT directory, title FROM session WHERE id = ?').get(id)
   return row ? { directory: String(row.directory), title: String(row.title) } : null
+}
+
+export function readDescendants(db: DatabaseSync, id: string): string[] {
+  if (!db.prepare('PRAGMA table_info(session)').all().some((column) => column.name === 'parent_id')) {
+    return []
+  }
+  return db
+    .prepare(
+      `WITH RECURSIVE below(id) AS (
+         SELECT id FROM session WHERE parent_id = ? UNION SELECT session.id FROM session JOIN below ON session.parent_id = below.id
+       ) SELECT id FROM below WHERE id <> ?`
+    )
+    .all(id, id)
+    .map((row) => String(row.id))
 }
 
 export type StoredProject = { id: string; worktree: string }
@@ -104,22 +119,13 @@ export function readProjects(db: DatabaseSync): StoredProject[] {
     .map((row) => ({ id: String(row.id), worktree: String(row.worktree) }))
 }
 
-// --- search ---
+type Hit = { snippet: Snippet; matches: number }
 
-export type Hit = { snippet: Snippet; matches: number }
-
-/**
- * A LIKE pattern for a term as it is written inside the JSON of `part.data`. LIKE ignores case for
- * ASCII only, so any other character is left to the match made afterwards.
- */
-export function likePattern(term: string): string {
+// Matches the term as JSON-encoded in `part.data`. LIKE only folds ASCII case, so other characters become wildcards.
+function likePattern(term: string): string {
   return `%${JSON.stringify(term).slice(1, -1).replace(/[!%_]/g, '!$&').replace(/[^\x00-\x7f]/gu, '_')}%`
 }
 
-/**
- * Looks for every term in the messages and tool calls of the sessions, in the order given. Goes
- * session by session, so a new search or a closed panel can stop it in a large database.
- */
 export async function searchTranscripts(
   db: DatabaseSync,
   sessionIds: readonly string[],
@@ -127,10 +133,9 @@ export async function searchTranscripts(
   { signal, deadline }: { signal: AbortSignal; deadline: number }
 ): Promise<{ hits: Map<string, Hit>; partial: boolean }> {
   const hits = new Map<string, Hit>()
-  // LIKE narrows the rows cheaply; what a person can read of them is matched again below, since
-  // JSON keys and hidden parts match LIKE too.
+  // LIKE also hits JSON keys and hidden parts, so rows are checked again below.
   const candidates = db.prepare(
-    `SELECT message_id, time_created, data FROM part
+    `SELECT message_id, ${safeTime('time_created')} AS at, data FROM part
      WHERE session_id = ? AND ${terms.map(() => `data LIKE ? ESCAPE '!'`).join(' AND ')}
      ORDER BY rowid DESC`
   )
@@ -148,9 +153,9 @@ export async function searchTranscripts(
         continue
       }
       matches += 1
-      // Newest first, but what was said tells more than what a tool printed.
+      // Prefer a message over tool output.
       if (!best || (best.tool !== null && readable.tool === null)) {
-        best = { ...readable, messageId: String(row.message_id), at: Number(row.time_created) }
+        best = { ...readable, messageId: String(row.message_id), at: Number(row.at) }
       }
       if (matches >= MAX_MATCHES) {
         break
@@ -166,7 +171,6 @@ export async function searchTranscripts(
   return { hits, partial: false }
 }
 
-/** The text of a part a person would recognise, or null for parts Kilo does not show. */
 function readableText(part: Record<string, unknown>): { text: string; tool: string | null } | null {
   if (part.type === 'text') {
     return part.synthetic || part.ignored ? null : { text: String(part.text ?? ''), tool: null }
@@ -186,21 +190,61 @@ function strings(value: unknown): string[] {
   return value && typeof value === 'object' ? Object.values(value).flatMap(strings) : []
 }
 
-/** A line of text around the first match. */
-export function snippetOf(text: string, terms: readonly string[]): string {
+function snippetOf(text: string, terms: readonly string[]): string {
   const line = text.replace(/\s+/g, ' ').trim()
   const match = Math.max(0, line.search(termsPattern(terms)))
   const start = Math.max(0, match - SNIPPET_BEFORE)
   const space = line.indexOf(' ', start)
-  // Starts at a word, unless the match is in the middle of a very long one.
   const from = start > 0 && space >= 0 && space < match ? space + 1 : start
   const end = from + SNIPPET_LENGTH
   return `${from > 0 ? '…' : ''}${line.slice(from, end)}${end < line.length ? '…' : ''}`
 }
 
-// --- preview ---
+export function readLast(db: DatabaseSync, id: string): string | null {
+  const row = db
+    .prepare(
+      `SELECT substr(trim(json_extract(part.data, '$.text')), 1, ${LAST_LENGTH}) AS text
+       FROM (SELECT id, time_created FROM message WHERE session_id = ? ORDER BY time_created DESC, id DESC LIMIT ${LAST_WITHIN}) AS recent
+       JOIN part ON part.message_id = recent.id
+       WHERE json_valid(part.data) AND json_extract(part.data, '$.type') = 'text' AND trim(json_extract(part.data, '$.text'), char(9, 10, 13, 32)) <> ''
+         AND ${VISIBLE}
+       ORDER BY recent.time_created DESC, recent.id DESC, part.id DESC LIMIT 1`
+    )
+    .get(id)
+  return row ? String(row.text).replace(/\s+/g, ' ').trim() : null
+}
 
-/** The last `count` turns before the cursor, oldest first. */
+export function countMessages(db: DatabaseSync, id: string): number {
+  const row = db
+    .prepare(
+      `SELECT count(*) AS n FROM (
+         SELECT role, lag(role) OVER (ORDER BY time_created, id) AS before
+         FROM (SELECT id, time_created, json_extract(data, '$.role') AS role FROM message WHERE session_id = ? AND json_valid(data))
+       ) WHERE role = 'user' OR before IS NOT role`
+    )
+    .get(id)
+  return Number(row?.n ?? 0)
+}
+
+export function readFirst(db: DatabaseSync, id: string): Turn | null {
+  const asked = db.prepare(
+    `SELECT id, ${safeTime('time_created')} AS at FROM message WHERE session_id = ? AND json_valid(data) AND json_extract(data, '$.role') = 'user'
+     ORDER BY time_created, id LIMIT ${FIRST_WITHIN}`
+  )
+  const parts = db.prepare(`SELECT data FROM part WHERE message_id = ? AND json_valid(data) AND json_extract(data, '$.type') = 'text' ORDER BY id`)
+  for (const row of asked.iterate(id)) {
+    const text = parts
+      .all(String(row.id))
+      .map((part) => readableText(parseObject(part.data))?.text.trim())
+      .filter(Boolean)
+      .join('\n\n')
+    if (text) {
+      return { id: String(row.id), role: 'user', at: Number(row.at), text: shorten(text), tools: [] }
+    }
+  }
+  return null
+}
+
 export function readTurns(
   db: DatabaseSync,
   sessionId: string,
@@ -217,7 +261,7 @@ export function readTurns(
        CASE WHEN json_extract(data, '$.type') = 'text' THEN json_extract(data, '$.text') END AS text
      FROM part
      WHERE message_id = ? AND json_valid(data) AND json_extract(data, '$.type') IN ('text', 'tool')
-       AND coalesce(json_extract(data, '$.synthetic'), 0) = 0 AND coalesce(json_extract(data, '$.ignored'), 0) = 0
+       AND ${VISIBLE}
      ORDER BY id`
   )
   const newestFirst: (Omit<Turn, 'tools'> & { tools: Map<string, number> })[] = []
@@ -242,7 +286,7 @@ export function readTurns(
           turn = { id: String(row.id), role, at: Number(row.time_created), text: '', tools: new Map() }
           newestFirst.push(turn)
         }
-        // Read backwards, the first text met is the answer the turn ended on.
+        // Going backwards, the first text is the final answer.
         turn.text ||= shorten(text)
         for (const { tool } of tools) {
           turn.tools.set(String(tool), (turn.tools.get(String(tool)) ?? 0) + 1)
@@ -257,7 +301,6 @@ export function readTurns(
   return { turns: finish(newestFirst), earlier: cursor }
 }
 
-/** A long message without its middle. Code blocks cut in two are closed and opened again. */
 export function shorten(text: string): string {
   const left = text.length - TEXT_START - TEXT_END
   if (left <= 0) {
@@ -279,8 +322,6 @@ function finish(newestFirst: (Omit<Turn, 'tools'> & { tools: Map<string, number>
     tools: [...turn.tools].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count)
   }))
 }
-
-// --- values ---
 
 function textOr<T>(value: unknown, otherwise: T): string | T {
   return typeof value === 'string' && value ? value : otherwise

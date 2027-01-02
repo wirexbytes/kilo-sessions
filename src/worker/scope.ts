@@ -1,4 +1,3 @@
-// Which sessions belong to the focused worktree, or to any worktree of its repository.
 import { execFile } from 'node:child_process'
 import type { Scope } from '../protocol.ts'
 import { isWithin, spellings } from './paths.ts'
@@ -8,13 +7,11 @@ const GIT_MS = 5_000
 
 export type Workspace = { id: string; name: string; path: string; projectId?: string | null; hostId: string | null }
 
-/** Kilo's databases are on this machine, so only this machine's workspaces can match them. */
 export function isLocal(workspace: { hostId: string | null }): boolean {
   return workspace.hostId === null || workspace.hostId === 'local'
 }
 
-/** Every worktree of the repository at `path`; none when it is not one, or git is missing. */
-export function gitWorktrees(path: string): Promise<string[]> {
+function gitWorktrees(path: string): Promise<string[]> {
   return new Promise((resolve) => {
     execFile('git', ['-C', path, 'worktree', 'list', '--porcelain'], { timeout: GIT_MS }, (error, stdout) => {
       resolve(error ? [] : [...stdout.matchAll(/^worktree (.+?)\r?$/gm)].map((match) => match[1]))
@@ -36,7 +33,6 @@ export async function inScope(
   if (!current) {
     return []
   }
-  // Many sessions share a folder; each is resolved on disk once.
   const known = new Map<string, string[]>()
   const spelled = (path: string): string[] => {
     const spelling = known.get(path) ?? spellings(path)
@@ -49,7 +45,7 @@ export async function inScope(
   }
   if (scope === 'worktree') {
     const here = within([current.path])
-    // A worktree kept inside this one is a workspace of its own, with its own sessions.
+    // Nested worktrees are workspaces of their own.
     const nested = workspaces.filter(
       (workspace) => isLocal(workspace) && here(workspace.path) && !within([workspace.path])(current.path)
     )
@@ -60,8 +56,7 @@ export async function inScope(
     ? workspaces.filter((workspace) => isLocal(workspace) && workspace.projectId === current.projectId)
     : []
   const here = within([current.path, ...siblings.map((workspace) => workspace.path), ...(await worktreesOf(current.path))])
-  // Kilo files every worktree of a repository under one project, so a session whose worktree is
-  // gone is still found by it. `global` holds folders outside any repository.
+  // Matching the project also finds sessions whose worktree was removed.
   const ids = new Set(projects.filter((project) => here(project.worktree)).map((project) => project.id))
   sessions.filter((session) => here(session.directory)).forEach((session) => ids.add(session.projectId))
   ids.delete('global')

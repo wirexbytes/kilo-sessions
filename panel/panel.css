@@ -1,11 +1,11 @@
-/* Colours and fonts come from Orca's theme variables, so the panel follows the active theme. */
-
 :root {
   --pad: 12px;
-  --dim: var(--orca-muted-foreground);
+  --dim: color-mix(in srgb, var(--orca-muted-foreground) 85%, var(--orca-foreground));
   --hover: color-mix(in srgb, var(--orca-foreground) 6%, transparent);
   --pressed: color-mix(in srgb, var(--orca-foreground) 11%, transparent);
   --mark: color-mix(in srgb, #f5b301 34%, transparent);
+  --card: color-mix(in srgb, var(--orca-foreground) 5%, var(--orca-background));
+  --danger: var(--orca-destructive, #dc2626);
   --warn: color-mix(in srgb, #f5a301 75%, var(--orca-foreground));
 }
 
@@ -82,8 +82,6 @@ button:disabled {
   opacity: 0;
 }
 
-/* --- search and filters --- */
-
 .bar {
   position: sticky;
   top: 0;
@@ -93,15 +91,29 @@ button:disabled {
   border-bottom: 1px solid var(--orca-border);
 }
 
-.search-row {
+.title-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  margin: -3px -5px 7px 0;
+}
+
+h1 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#count {
+  flex: 1;
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--dim);
 }
 
 .search {
+  display: block;
   position: relative;
-  flex: 1;
   color: var(--dim);
 }
 
@@ -152,8 +164,10 @@ button:disabled {
 
 .segments button {
   flex: 1;
-  padding: 3px 4px;
+  padding: 3px 2px;
+  font-size: 12px;
   text-align: center;
+  white-space: nowrap;
   color: var(--dim);
   border-radius: 5px;
 }
@@ -170,8 +184,13 @@ button:disabled {
 
 .selects {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
+}
+
+.selects [data-filter='profile'] {
+  flex-basis: 100%;
 }
 
 .selects select {
@@ -224,8 +243,6 @@ button:disabled {
   }
 }
 
-/* --- sessions --- */
-
 .summary {
   display: flex;
   justify-content: space-between;
@@ -257,13 +274,11 @@ ul {
 }
 
 .session {
+  display: flow-root;
+  position: relative;
+  margin-bottom: 6px;
+  background: var(--card);
   border-radius: 8px;
-}
-
-.session.open {
-  margin: 2px 0 6px;
-  background: color-mix(in srgb, var(--orca-foreground) 4%, var(--orca-background));
-  box-shadow: inset 0 0 0 1px var(--orca-border);
 }
 
 .row {
@@ -273,75 +288,147 @@ ul {
   border-radius: 8px;
 }
 
-.row:hover {
+.row:hover,
+.row:has([aria-haspopup][aria-expanded='true']) {
   background: var(--hover);
 }
 
 .row > .icon-button {
+  width: 26px;
   margin-top: 5px;
 }
 
+.icon-button[aria-expanded='true'] {
+  color: var(--orca-foreground);
+  background: var(--pressed);
+}
+
 .summary-button {
-  display: flex;
   flex: 1;
-  gap: 5px;
   min-width: 0;
-  padding: 7px 4px 8px 5px;
+  padding: 8px 4px 8px 10px;
   border-radius: 8px;
 }
 
-.icon-chevron {
-  width: 12px;
-  height: 12px;
-  margin-top: 4px;
-  color: var(--dim);
-  transition: transform 0.12s ease-out;
-}
-
-.open .icon-chevron {
-  transform: rotate(90deg);
-}
-
-.text {
-  flex: 1;
-  min-width: 0;
+.title,
+.last {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .title {
-  display: -webkit-box;
-  overflow: hidden;
   font-weight: 500;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
-.source {
-  color: var(--orca-foreground);
+.open .title {
+  white-space: normal;
+}
+
+.last {
+  margin-top: 1px;
+  font-size: 12px;
+  color: var(--dim);
 }
 
 .meta {
   display: flex;
-  gap: 8px;
-  margin-top: 1px;
+  align-items: center;
+  margin-top: 4px;
   overflow: hidden;
-  font-size: 12px;
+  font-size: 11px;
   color: var(--dim);
   white-space: nowrap;
 }
 
 .meta > * {
+  flex: none;
+}
+
+.meta > * + *:not(.kilo + *)::before {
+  content: '·';
+  margin: 0 4px;
+}
+
+.kilo {
+  width: 14px;
+  height: 14px;
+  margin-right: 6px;
+  border-radius: 3px;
+}
+
+.meta .folder {
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.meta time {
-  flex: none;
+.working {
+  color: var(--orca-foreground);
 }
 
-.folder {
-  font-family: var(--orca-font-mono);
-  font-size: 11px;
-  line-height: 18px;
+.kilo + .working::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  vertical-align: 1px;
+  background: #22a55b;
+  border-radius: 50%;
+}
+
+.menu {
+  position: absolute;
+  z-index: 2;
+  top: 34px;
+  right: 4px;
+  width: 226px;
+  max-width: calc(100% - 8px);
+  padding: 4px;
+  color: var(--orca-popover-foreground);
+  background: var(--orca-popover);
+  border: 1px solid var(--orca-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.24);
+}
+
+.menu.up {
+  top: auto;
+  bottom: calc(100% + 2px);
+}
+
+.menu hr {
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--orca-border);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-radius: 5px;
+}
+
+.item:hover,
+.item:focus {
+  outline: none;
+  background: var(--pressed);
+}
+
+.item .icon {
+  color: var(--dim);
+}
+
+.danger,
+.danger .icon {
+  color: var(--danger);
 }
 
 .snippet {
@@ -368,18 +455,65 @@ mark {
   border-radius: 2px;
 }
 
-/* --- conversation --- */
-
 .detail {
-  padding: 0 10px 10px;
+  padding: 4px 10px 10px;
+}
+
+.detail .quiet + .quiet {
+  margin-top: 2px;
 }
 
 .turns {
   max-height: min(420px, 55vh);
-  margin: 0 -10px 10px;
+  margin: 10px -10px -10px;
   padding: 10px;
   overflow-y: auto;
-  border-block: 1px solid var(--orca-border);
+  border-top: 1px solid var(--orca-border);
+}
+
+.first {
+  margin-top: 10px;
+  padding: 3px 10px 9px;
+  background: var(--hover);
+  border-radius: 7px;
+}
+
+.first h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 -7px 0 0;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--dim);
+}
+
+.first-text {
+  max-height: 116px;
+  overflow-y: auto;
+}
+
+.first-text p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.first-text p + p,
+.first-text pre + p {
+  margin-top: 6px;
+}
+
+.pick {
+  display: block;
+  margin-bottom: 8px;
+}
+
+.pick select {
+  height: 26px;
+  margin-left: 6px;
+  background: var(--orca-background);
+  border: 1px solid var(--orca-border);
+  border-radius: 6px;
 }
 
 .turn + .turn {
@@ -439,7 +573,6 @@ code {
   border-radius: 4px;
 }
 
-/* What will be sent is shown as it is, whole. */
 .question {
   margin: 0 10px 10px;
   padding: 10px;
@@ -450,6 +583,10 @@ code {
 
 .question p {
   margin: 0;
+}
+
+.question .quiet {
+  margin-top: 6px;
 }
 
 .question .actions {
@@ -479,7 +616,8 @@ pre {
 }
 
 .primary,
-.secondary {
+.secondary,
+.destructive {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -494,7 +632,13 @@ pre {
   background: var(--orca-primary);
 }
 
-.primary:hover:enabled {
+.destructive {
+  color: #fff;
+  background: var(--danger);
+}
+
+.primary:hover:enabled,
+.destructive:hover:enabled {
   opacity: 0.88;
 }
 
@@ -550,8 +694,6 @@ pre {
   place-items: center;
   padding: 0 0 16px;
 }
-
-/* --- settings --- */
 
 .settings {
   padding: 12px var(--pad) 24px;
@@ -613,7 +755,6 @@ pre {
   margin-top: 5px;
 }
 
-/* The other systems' shells all read the command the same way. */
 :root:not(.windows) .settings .windows-only {
   display: none;
 }
@@ -622,8 +763,6 @@ pre {
   color: var(--orca-foreground);
   background: var(--pressed);
 }
-
-/* --- empty states and messages --- */
 
 .empty {
   padding: 28px 18px;
@@ -682,8 +821,5 @@ pre {
   .busy::after {
     width: 100%;
     animation: none;
-  }
-  .icon-chevron {
-    transition: none;
   }
 }
